@@ -8,7 +8,7 @@
 <meta name="robots" content="noindex,nofollow,noarchive">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' 'self'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; media-src 'self' blob:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' 'self'; script-src 'unsafe-inline'; connect-src 'self' https://raw.githubusercontent.com; img-src 'self' data:; media-src 'self' blob:; base-uri 'none'; form-action 'none'">
 <title>来自北极的圣诞来电</title>
 
 <style>*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -258,7 +258,7 @@ function play(start){
 let timer;
 function retry(){
   button.disabled=false;$('startText').textContent='重新准备';
-  $('msg').textContent='此预览无法播放时，请打开带来电的 MP4。';
+  $('msg').textContent='播放遇到问题，请重新准备。';
 }
 function embed(id,mime) {
  const b=$(id).textContent.trim(), parts=[];
@@ -273,7 +273,7 @@ function prepare(){
  try{
   if(!videoURL)throw Error('not ready');
   if(!ringURL)ringURL=embed('sound','audio/mpeg');
-  ring.src=ringURL;film.src=videoURL;film.load();ring.load();
+  film.src=videoURL;film.load();
   $('msg').textContent='请横放设备，先试听音量。\n铃声响起后，让孩子来接听。';
   $('startText').textContent='开始响铃';ready=true;button.disabled=false;$('soundcheck').hidden=false;
  }catch(e){retry()}
@@ -285,7 +285,7 @@ $('soundcheck').onclick=()=>{
  if(!ring.paused){stopRing();clearCheck();return}
  ring.muted=false;ring.currentTime=0;
  const q=ring.play();$('soundcheck').textContent='停止试听';
- if(q)q.catch(()=>{$('msg').textContent='若无声音，请打开带来电的 MP4。';clearCheck()});
+ if(q)q.catch(()=>{$('msg').textContent='请检查设备音量，或用 Safari 打开完整链接。';clearCheck()});
  timer=setTimeout(()=>{if(state==='ready'){stopRing();clearCheck()}},2450);
 };
 film.ontimeupdate=()=>{
@@ -313,65 +313,93 @@ window.addEventListener('pagehide',()=>{stopRing();film.pause();rest();});
 function recover(){if(state==='ring'&&ring.paused){const q=ring.play();if(q)q.catch(()=>{$('quiet').hidden=false})}}
 window.addEventListener('pageshow',recover);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)recover()});
-const total=26;
-let pending=false;
-const pauseFor=ms=>new Promise(ok=>setTimeout(ok,ms));
-async function part(i,key){
- const file='m'+String(i).padStart(3,'0')+'.bin';
- const aad=new TextEncoder().encode('part-'+i);
- for(let attempt=0;attempt<3;attempt++){
-  const ctrl=new AbortController(),alarm=setTimeout(()=>ctrl.abort(),45000);
+const host='https://raw.githubusercontent.com/EchoGuo92/literary-discovery/main/northstar-7003cfcb9b/';
+const proof='iUWb652Lj1MN7ndy2st0TdwrFYwE9SF9eL61LN3w';
+const sizes=[1440028, 1440028, 1440028, 1440028, 1440028, 1440028, 1440028, 1440028, 1440028, 1152202];
+const parts=[],received=sizes.map(()=>0),total=sizes.reduce((a,b)=>a+b,0);
+let pending=false,alternate=false,slowTimer,key;
+const msg=t=>$('msg').textContent=t;
+const show=t=>$('startText').textContent=t;
+const original='请横放设备，先试听音量。\n铃声响起后，让孩子来接听。';
+function progress(){
+ const sum=received.reduce((a,b)=>a+b,0);
+ show(sum?'准备中 '+Math.min(99,Math.max(1,Math.floor(100*sum/total)))+'%':'连接中…');
+}
+function getBytes(i,backup,bust){
+ return new Promise((resolve,reject)=>{
+  const x=new XMLHttpRequest();
+  let idle;
+  function arm(){clearTimeout(idle);idle=setTimeout(()=>x.abort(),12000)}
+  function finish(ok){
+   clearTimeout(idle);
+   if(ok)resolve(new Uint8Array(x.response));else reject(Error('network'));
+  }
+  x.open('GET',(backup?host:'./')+'p'+String(i).padStart(3,'0')+'.dat'+(bust?'?retry='+Date.now():''));
+  x.responseType='arraybuffer';
+  x.onprogress=e=>{arm();received[i]=Math.max(received[i],Math.min(e.loaded,sizes[i]));progress()};
+  x.onload=()=>finish(x.status===200&&x.response&&x.response.byteLength===sizes[i]);
+  x.onerror=x.onabort=x.ontimeout=()=>finish(false);
+  x.timeout=90000;
+  x.send();arm();
+ })
+}
+function decrypt(bytes,id){
+ return crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.subarray(0,12),additionalData:new TextEncoder().encode('mobile-v2-'+id)},key,bytes.subarray(12));
+}
+async function download(i){
+ const first=alternate;
+ for(let n=0;n<3;n++){
+  const backup=n===1?!first:first;
   try{
-   const response=await fetch(file,{credentials:'omit',referrerPolicy:'no-referrer',signal:ctrl.signal,cache:attempt?'reload':'default'});
-   if(!response.ok)throw Error('network');
-   const data=new Uint8Array(await response.arrayBuffer());
-   return await crypto.subtle.decrypt({name:'AES-GCM',iv:data.subarray(0,12),additionalData:aad},key,data.subarray(12));
+   const data=await getBytes(i,backup,n===2);
+   parts[i]=await decrypt(data,i);
+   if(n>0)alternate=backup;
+   received[i]=sizes[i];progress();return;
   }catch(e){
-   if(attempt>=2 || (e.name==='OperationError' && i===0))throw e;
-   await pauseFor(700*(attempt+1));
-  }finally{clearTimeout(alarm)}
+   if(n===2)throw e;
+   msg('网络有点慢，正在重新连接。\n已准备好的部分会保留。');
+  }
  }
 }
 async function loadCall(){
- if(pending)return;
+ if(pending||ready)return;
  pending=true;button.disabled=true;
- const show=t=>$('startText').textContent=t;
- const msg=t=>$('msg').textContent=t;
  const incomplete=()=>{show('等待完整链接');msg('请用完整链接打开，\n包括 # 后面的所有字符。')};
  try{
   const hash=location.hash.slice(1);
   if(!/^[A-Za-z0-9_-]{43}$/.test(hash)){incomplete();return}
-  if(!window.crypto || !crypto.subtle){show('请用浏览器打开');msg('请复制完整链接，在 Safari 或 Chrome 中打开。');return}
-  const raw=Uint8Array.from(atob(hash.replace(/-/g,'+').replace(/_/g,'/')+'='),x=>x.charCodeAt(0));
-  const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);
-  raw.fill(0);
-  msg('请横放设备，先试听音量。\n铃声响起后，让孩子来接听。');
-  if(!videoURL){
-   const parts=new Array(total);
-   let next=1,finished=0,failed=false;
-   function progress(){show('准备中 '+Math.floor(finished*100/total)+'%')}
-   progress();
-   parts[0]=await part(0,key);finished++;progress();
-   async function worker(){
-    while(next<total&&!failed){
-     const i=next++;
-     try{parts[i]=await part(i,key)}catch(e){failed=true;throw e}
-     if(!failed){finished++;progress()}
-    }
-   }
-   await Promise.all(Array.from({length:5},worker));
-   videoURL=URL.createObjectURL(new Blob(parts,{type:'video/mp4'}));
-   parts.length=0;
+  if(!window.crypto||!crypto.subtle){show('请用浏览器打开');msg('请复制完整链接，在 Safari 或 Chrome 中打开。');return}
+  if(!key){
+   const raw=Uint8Array.from(atob(hash.replace(/-/g,'+').replace(/_/g,'/')+'='),x=>x.charCodeAt(0));
+   key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);
+   raw.fill(0);
+   try{await decrypt(Uint8Array.from(atob(proof),x=>x.charCodeAt(0)),'check')}
+   catch(e){key=null;incomplete();return}
   }
+  msg(original);progress();
+  slowTimer=setTimeout(()=>{if(pending&&!ready)msg('影片还在准备，可以先试听音量。\n请保持页面打开。')},6500);
+  let next=0,failed=false;
+  async function worker(){
+   while(next<sizes.length&&!failed){
+    const i=next++;
+    if(!parts[i])try{await download(i)}catch(e){failed=true}
+   }
+  }
+  await Promise.all(Array.from({length:4},worker));
+  if(failed)throw Error('network');
+  if(!videoURL)videoURL=URL.createObjectURL(new Blob(parts,{type:'video/mp4'}));
+  parts.length=0;
   prepare();
  }catch(e){
-  if(e.name==='OperationError'){incomplete();return}
-  show('重新准备');msg('连接暂时中断，请检查网络后重试。');button.disabled=false;
- }finally{pending=false}
+  show('继续准备');msg('连接中断，请检查网络后继续。\n已准备好的部分会保留。');button.disabled=false;
+ }finally{pending=false;clearTimeout(slowTimer)}
 }
 window.addEventListener('hashchange',()=>location.reload());
-snow();loadCall();
+snow();
+try{
+ ringURL=embed('sound','audio/mpeg');
+ ring.src=ringURL;ring.load();$('soundcheck').hidden=false;
+}catch(e){$('soundcheck').hidden=true}
+loadCall();
 
-
-</script></body>
-</html>
+</script></body></html>
